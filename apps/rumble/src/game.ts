@@ -41,6 +41,19 @@ export type RumbleRules = {
   boostImpulseGain: number;
   boostSpeedGain: number;
   knockbackGain: number;
+  damageSpeedThreshold: number;
+  damagePerSpeed: number;
+  frontArcDot: number;
+  boostDamage: number;
+  boostDamageGain: number;
+  maxDamage: number;
+  damageIntervalMs: number;
+  knockbackDamageScale: number;
+  knockbackDamageCap: number;
+  boostActiveMs: number;
+  knockbackMs: number;
+  knockbackSpeedCap: number;
+  knockbackControl: number;
   chargeTurnPenalty: number;
   chargeFrictionGain: number;
   friction: number;
@@ -84,9 +97,13 @@ export type RumblePlayer = {
   hitCooldown: number;
   respawnTimer: number;
   hitFlash: number;
+  damage: number;
+  damageCooldown: number;
   boostHeld: boolean;
   boostChargeMs: number;
   boostPower: number;
+  boostActiveMs: number;
+  knockbackMs: number;
   aiWanderAngle: number;
   aiWanderTimer: number;
   burstX: number;
@@ -134,6 +151,10 @@ type PlayerSnapshot = {
   respawnTimer: number;
   cooldown: number;
   flash: number;
+  damage: number;
+  damageCooldown: number;
+  boostActive: number;
+  knockback: number;
   charge: number;
   boost: number;
 };
@@ -172,6 +193,19 @@ export const RumbleGame = {
       boostImpulseGain: 1.5,
       boostSpeedGain: 1,
       knockbackGain: 1,
+      damageSpeedThreshold: 2,
+      damagePerSpeed: 1.2,
+      frontArcDot: 0.5,
+      boostDamage: 18,
+      boostDamageGain: 2.5,
+      maxDamage: 999,
+      damageIntervalMs: 250,
+      knockbackDamageScale: 50,
+      knockbackDamageCap: 2.5,
+      boostActiveMs: 200,
+      knockbackMs: 450,
+      knockbackSpeedCap: 16,
+      knockbackControl: 0.3,
       chargeTurnPenalty: 0.6,
       chargeFrictionGain: 0.06,
       friction: 0.9,
@@ -420,9 +454,13 @@ export const RumbleGame = {
         hitCooldown: 0,
         respawnTimer: 0,
         hitFlash: 0,
+        damage: 0,
+        damageCooldown: 0,
         boostHeld: false,
         boostChargeMs: 0,
         boostPower: 0,
+        boostActiveMs: 0,
+        knockbackMs: 0,
         aiWanderAngle: Math.random() * Math.PI * 2,
         aiWanderTimer: 0,
         burstX: 0,
@@ -489,6 +527,10 @@ export const RumbleGame = {
             existing.respawnTimer = 0;
             existing.hitCooldown = 0;
             existing.hitFlash = 0;
+            existing.damage = 0;
+            existing.damageCooldown = 0;
+            existing.boostActiveMs = 0;
+            existing.knockbackMs = 0;
             existing.burstT = 0;
             existing.vx = 0;
             existing.vy = 0;
@@ -548,9 +590,13 @@ export const RumbleGame = {
         p.hitCooldown = 0;
         p.respawnTimer = 0;
         p.hitFlash = 0;
+        p.damage = 0;
+        p.damageCooldown = 0;
         p.boostHeld = false;
         p.boostChargeMs = 0;
         p.boostPower = 0;
+        p.boostActiveMs = 0;
+        p.knockbackMs = 0;
         p.burstT = 0;
       });
       state.roundActive = true;
@@ -588,6 +634,7 @@ export const RumbleGame = {
       player.hitCooldown = rules.boostCooldownMs;
       player.hitFlash = 140;
       player.boostPower = power;
+      player.boostActiveMs = rules.boostActiveMs;
       if (player.id === state.localPlayerId) {
         playHitSound(4 + power * 6);
       }
@@ -706,9 +753,13 @@ export const RumbleGame = {
       p.angle = Math.atan2(field.arenaY - p.y, field.arenaX - p.x);
       p.alive = true;
       p.hitFlash = 0;
+      p.damage = 0;
+      p.damageCooldown = 0;
       p.boostHeld = false;
       p.boostChargeMs = 0;
       p.boostPower = 0;
+      p.boostActiveMs = 0;
+      p.knockbackMs = 0;
     }
 
     function checkRoundEnd(): void {
@@ -747,7 +798,61 @@ export const RumbleGame = {
     }
 
     function isBoostActive(player: RumblePlayer): boolean {
-      return player.hitCooldown > rules.boostCooldownMs - 200;
+      return player.boostActiveMs > 0;
+    }
+
+    function facingDamageFactor(
+      player: RumblePlayer,
+      dx: number,
+      dy: number,
+    ): number {
+      // dx/dy point from the player toward the opponent (unit length).
+      const dot = Math.cos(player.angle) * dx + Math.sin(player.angle) * dy;
+      return Math.min(
+        1,
+        Math.max(0, (rules.frontArcDot - dot) / (rules.frontArcDot + 1)),
+      );
+    }
+
+    function applyCollisionDamage(
+      p1: RumblePlayer,
+      p2: RumblePlayer,
+      nx: number,
+      ny: number,
+      impact: number,
+      p1Boosting: boolean,
+      p2Boosting: boolean,
+    ): void {
+      if (impact <= rules.damageSpeedThreshold) return;
+
+      const base =
+        (impact - rules.damageSpeedThreshold) * rules.damagePerSpeed;
+      const p1Facing = facingDamageFactor(p1, nx, ny);
+      const p2Facing = facingDamageFactor(p2, -nx, -ny);
+
+      let p1Damage = base * p1Facing;
+      let p2Damage = base * p2Facing;
+
+      if (p1Boosting && !p2Boosting) {
+        p2Damage +=
+          rules.boostDamage *
+          (1 + p1.boostPower * rules.boostDamageGain) *
+          p2Facing;
+      } else if (p2Boosting && !p1Boosting) {
+        p1Damage +=
+          rules.boostDamage *
+          (1 + p2.boostPower * rules.boostDamageGain) *
+          p1Facing;
+      }
+
+      if (p1Damage > 0 && p1.damageCooldown <= 0) {
+        p1.damage = Math.min(rules.maxDamage, p1.damage + p1Damage);
+        p1.damageCooldown = rules.damageIntervalMs;
+      }
+      if (p2Damage > 0 && p2.damageCooldown <= 0) {
+        p2.damage = Math.min(rules.maxDamage, p2.damage + p2Damage);
+        p2.damageCooldown = rules.damageIntervalMs;
+      }
     }
 
     function resolvePlayerCollisions(): void {
@@ -799,6 +904,17 @@ export const RumbleGame = {
             const p1Boosting = isBoostActive(p1);
             const p2Boosting = isBoostActive(p2);
             const boostHit = p1Boosting !== p2Boosting;
+
+            applyCollisionDamage(
+              p1,
+              p2,
+              nx,
+              ny,
+              Math.abs(p),
+              p1Boosting,
+              p2Boosting,
+            );
+
             if (boostHit) {
               const striker = p1Boosting ? p1 : p2;
               const victim = p1Boosting ? p2 : p1;
@@ -806,16 +922,22 @@ export const RumbleGame = {
               const knockbackTaken = victim.isCPU
                 ? getCpuProfile(victim).knockbackTaken
                 : 1;
+              const damageScale = Math.min(
+                rules.knockbackDamageCap,
+                1 + victim.damage / rules.knockbackDamageScale,
+              );
               const impulse =
                 rules.knockbackImpulse *
                 (1 + striker.boostPower * rules.knockbackGain) *
                 direction *
-                knockbackTaken;
+                knockbackTaken *
+                damageScale;
               victim.vx += nx * impulse;
               victim.vy += ny * impulse;
               victim.hitCooldown = rules.boostCooldownMs;
               victim.hitFlash = 140;
               victim.boostPower = 0;
+              victim.knockbackMs = rules.knockbackMs;
             }
 
             const impact = Math.abs(p);
@@ -864,6 +986,9 @@ export const RumbleGame = {
       for (const p of state.players) {
         if (p.hitCooldown > 0) p.hitCooldown -= dtMs;
         if (p.hitFlash > 0) p.hitFlash -= dtMs;
+        if (p.damageCooldown > 0) p.damageCooldown -= dtMs;
+        if (p.boostActiveMs > 0) p.boostActiveMs -= dtMs;
+        if (p.knockbackMs > 0) p.knockbackMs -= dtMs;
         if (p.burstT > 0) p.burstT -= dtMs;
 
         if (!p.alive) {
@@ -880,8 +1005,9 @@ export const RumbleGame = {
         if (input) {
           if (input.mx !== 0 || input.my !== 0) {
             const len = Math.hypot(input.mx, input.my);
-            p.vx += (input.mx / len) * rules.moveAccel * frameStep;
-            p.vy += (input.my / len) * rules.moveAccel * frameStep;
+            const control = p.knockbackMs > 0 ? rules.knockbackControl : 1;
+            p.vx += (input.mx / len) * rules.moveAccel * frameStep * control;
+            p.vy += (input.my / len) * rules.moveAccel * frameStep * control;
             turnToward(p, Math.atan2(input.my / len, input.mx / len), dtMs);
           }
           if (input.cancelBoost) {
@@ -906,10 +1032,21 @@ export const RumbleGame = {
 
         const spd = Math.hypot(p.vx, p.vy);
         const boostActive = isBoostActive(p);
+        const knockbackActive = p.knockbackMs > 0;
         const speedScale = p.isCPU ? getCpuProfile(p).speedScale : 1;
         const boostCap =
           rules.boostSpeed * (1 + p.boostPower * rules.boostSpeedGain);
-        const currentCap = (boostActive ? boostCap : rules.maxSpeed) * speedScale;
+        const damageScale = Math.min(
+          rules.knockbackDamageCap,
+          1 + p.damage / rules.knockbackDamageScale,
+        );
+        const knockbackCap = knockbackActive
+          ? rules.knockbackSpeedCap * damageScale
+          : 0;
+        const currentCap = Math.max(
+          (boostActive ? boostCap : rules.maxSpeed) * speedScale,
+          knockbackCap,
+        );
         if (spd > currentCap) {
           p.vx = (p.vx / spd) * currentCap;
           p.vy = (p.vy / spd) * currentCap;
@@ -960,6 +1097,10 @@ export const RumbleGame = {
           respawnTimer: p.respawnTimer,
           cooldown: p.hitCooldown,
           flash: p.hitFlash,
+          damage: p.damage,
+          damageCooldown: p.damageCooldown,
+          boostActive: p.boostActiveMs,
+          knockback: p.knockbackMs,
           charge: p.boostChargeMs / rules.maxChargeMs,
           boost: p.boostPower,
         })),
@@ -1013,6 +1154,15 @@ export const RumbleGame = {
           p.respawnTimer = rules.respawnMs;
         }
         p.hitCooldown = sp.cooldown;
+        p.damage = typeof sp.damage === 'number' ? sp.damage : p.damage;
+        p.damageCooldown =
+          typeof sp.damageCooldown === 'number'
+            ? sp.damageCooldown
+            : p.damageCooldown;
+        p.boostActiveMs =
+          typeof sp.boostActive === 'number' ? sp.boostActive : p.boostActiveMs;
+        p.knockbackMs =
+          typeof sp.knockback === 'number' ? sp.knockback : p.knockbackMs;
         p.boostChargeMs =
           typeof sp.charge === 'number' ? sp.charge * rules.maxChargeMs : 0;
         p.boostPower = typeof sp.boost === 'number' ? sp.boost : 0;

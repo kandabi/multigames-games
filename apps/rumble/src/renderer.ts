@@ -108,8 +108,12 @@ export const RumbleRenderer = {
       throw new Error('A 2D canvas context is required to render Rumble');
     }
     const ctx: CanvasRenderingContext2D = context;
-    const HUD_GAP = 10;
-    const dropButton = { x: 18, y: 228, width: 200, height: 34 };
+    const dropButton = {
+      x: field.width - 220,
+      y: 228,
+      width: 200,
+      height: 34,
+    };
     const view = {
       scale: 1,
       offsetX: 0,
@@ -244,23 +248,11 @@ export const RumbleRenderer = {
       canvas.width = Math.max(1, Math.round(cssWidth * dpr));
       canvas.height = Math.max(1, Math.round(cssHeight * dpr));
       view.pixelRatio = dpr;
-      // Keep the arena at a constant width once it fits. On smaller viewports,
-      // shrink it only as much as needed to keep the arena and side HUD visible.
+      // Keep the arena at a constant width once it fits; shrink only as much
+      // as needed on smaller viewports. The HUD now floats above the arena.
       const horizontalPadding = 12;
       const verticalPadding = 24;
-      ctx.save();
-      ctx.font = '10px monospace';
-      const hintWidth = Math.max(
-        ...KEYBOARD_HINTS.map((hint) => ctx.measureText(hint).width),
-        ...TOUCH_HINTS.map((hint) => ctx.measureText(hint).width),
-      );
-      ctx.font = 'bold 12px monospace';
-      const nameWidth = ctx.measureText('Player 4').width + 24;
-      ctx.restore();
-      const uiWidth = Math.max(hintWidth, nameWidth);
-      const panelRight =
-        field.arenaX + field.arenaRadius + HUD_GAP + uiWidth;
-      const halfWidth = Math.max(field.arenaRadius, panelRight - field.arenaX);
+      const halfWidth = field.arenaRadius;
       const widthScale =
         (cssWidth - horizontalPadding * 2) / (halfWidth * 2);
       const heightScale =
@@ -270,7 +262,7 @@ export const RumbleRenderer = {
       view.offsetY = (cssHeight - field.height * view.scale) / 2;
     }
 
-    function drawArena(now: number): void {
+    function drawArena(): void {
       // Arena background
       ctx.beginPath();
       ctx.arc(field.arenaX, field.arenaY, field.arenaRadius, 0, Math.PI * 2);
@@ -284,9 +276,8 @@ export const RumbleRenderer = {
       ctx.clip();
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.025)';
       ctx.lineWidth = 1;
-      const gridDrift = (now * 0.01) % 36;
       for (
-        let x = field.arenaX - field.arenaRadius - 36 + gridDrift;
+        let x = field.arenaX - field.arenaRadius - 36;
         x <= field.arenaX + field.arenaRadius;
         x += 36
       ) {
@@ -296,7 +287,7 @@ export const RumbleRenderer = {
         ctx.stroke();
       }
       for (
-        let y = field.arenaY - field.arenaRadius - 36 + gridDrift;
+        let y = field.arenaY - field.arenaRadius - 36;
         y <= field.arenaY + field.arenaRadius;
         y += 36
       ) {
@@ -364,6 +355,13 @@ export const RumbleRenderer = {
       ctx.lineWidth = 1.5;
       ctx.stroke();
       ctx.restore();
+    }
+
+    function damageColor(damage: number): string {
+      if (damage >= 150) return '#f87171';
+      if (damage >= 80) return '#fbbf24';
+      if (damage >= 30) return '#f8fafc';
+      return 'rgba(226, 232, 240, 0.7)';
     }
 
     function drawPlayers(players: RumblePlayer[], rules: RumbleRules): void {
@@ -445,6 +443,15 @@ export const RumbleRenderer = {
         ctx.fillText(p.name, p.x, p.y - field.playerSize - 5);
         ctx.globalAlpha = 1;
 
+        // Accumulated damage
+        ctx.font = 'bold 11px monospace';
+        ctx.fillStyle = damageColor(p.damage);
+        ctx.fillText(
+          `${Math.round(p.damage)}%`,
+          p.x,
+          p.y + field.playerRadius + 16,
+        );
+
         // Lives indicators
         const dotGap = 8;
         const dotY = p.y - field.playerSize - 16;
@@ -464,35 +471,36 @@ export const RumbleRenderer = {
       rules: RumbleRules,
       hints: string[],
     ): void {
-      const panelX = field.arenaX + field.arenaRadius + HUD_GAP;
-      const lineHeight = 24;
-      let y = 44;
-
+      let y = 34;
+      ctx.save();
       ctx.textAlign = 'left';
-      for (const p of players) {
+      players.forEach((p) => {
         const wins = roundWins[p.id] || 0;
         const stars =
           '★'.repeat(wins) +
           '☆'.repeat(Math.max(0, rules.roundsToWin - wins));
 
+        ctx.globalAlpha = 0.85;
         ctx.fillStyle = p.color;
-        ctx.font = 'bold 12px monospace';
-        ctx.fillText(p.name, panelX, y);
-        ctx.font = '10px monospace';
-        ctx.fillText(stars, panelX, y + 12);
-        y += lineHeight;
-      }
-
-      ctx.textAlign = 'left';
-      ctx.font = '10px monospace';
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.5)';
-      hints.forEach((hint, i) => {
-        ctx.fillText(hint, panelX, y + 8 + i * 14);
+        ctx.font = 'bold 16px monospace';
+        ctx.fillText(p.name, 18, y);
+        ctx.globalAlpha = 0.6;
+        ctx.fillStyle = damageColor(p.damage);
+        ctx.font = '13px monospace';
+        ctx.fillText(`${stars}  ${Math.round(p.damage)}%`, 18, y + 17);
+        y += 44;
       });
+      ctx.globalAlpha = 0.32;
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '12px monospace';
+      hints.forEach((hint, i) => {
+        ctx.fillText(hint, 18, field.height - 14 - (hints.length - 1 - i) * 16);
+      });
+      ctx.restore();
     }
 
     function drawDebugOverlay(telemetry: Telemetry = {}): void {
-      const x = 18;
+      const x = field.width - 292;
       let y = 30;
       const lineHeight = 16;
       const boxW = 280;
@@ -697,7 +705,7 @@ export const RumbleRenderer = {
       ctx.translate(field.arenaX, field.arenaY);
       ctx.scale(CAMERA_ZOOM, CAMERA_ZOOM);
       ctx.translate(-camera.x, -camera.y);
-      drawArena(now);
+      drawArena();
       drawArenaMotes(now);
       drawSparks(ui.sparks);
       drawPlayers(state.players, state.rules);
