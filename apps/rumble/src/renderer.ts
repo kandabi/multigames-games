@@ -119,6 +119,8 @@ export const RumbleRenderer = {
       offsetX: 0,
       offsetY: 0,
       pixelRatio: 1,
+      cssWidth: 0,
+      cssHeight: 0,
     };
     // World drawing is zoomed and centered on the followed player.
     const CAMERA_ZOOM = 1.6;
@@ -245,6 +247,8 @@ export const RumbleRenderer = {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const cssWidth = canvas.clientWidth || window.innerWidth;
       const cssHeight = canvas.clientHeight || window.innerHeight;
+      view.cssWidth = cssWidth;
+      view.cssHeight = cssHeight;
       canvas.width = Math.max(1, Math.round(cssWidth * dpr));
       canvas.height = Math.max(1, Math.round(cssHeight * dpr));
       view.pixelRatio = dpr;
@@ -402,18 +406,21 @@ export const RumbleRenderer = {
           (p.boostChargeMs || 0) / rules.maxChargeMs,
         );
         if (chargeProg > 0) {
-          ctx.beginPath();
-          ctx.arc(
-            p.x,
-            p.y,
-            field.playerRadius + 10,
-            -Math.PI / 2,
-            -Math.PI / 2 + chargeProg * Math.PI * 2,
-          );
-          ctx.strokeStyle = chargeProg >= 1 ? '#fbbf24' : '#f8fafc';
+          const barWidth = field.playerSize * 2;
+          const barHeight = 5;
+          const barX = p.x - barWidth / 2;
+          const barY = p.y + field.playerRadius + 6;
+
+          ctx.globalAlpha = 0.35;
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+          ctx.fillRect(barX, barY, barWidth, barHeight);
+          ctx.strokeStyle = 'rgba(248, 250, 252, 0.25)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(barX, barY, barWidth, barHeight);
+
           ctx.globalAlpha = 0.4 + chargeProg * 0.6;
-          ctx.lineWidth = 2 + chargeProg * 3;
-          ctx.stroke();
+          ctx.fillStyle = chargeProg >= 1 ? '#fbbf24' : '#f8fafc';
+          ctx.fillRect(barX, barY, barWidth * chargeProg, barHeight);
           ctx.globalAlpha = 1;
         }
 
@@ -435,27 +442,30 @@ export const RumbleRenderer = {
           ctx.globalAlpha = 1;
         }
 
-        // Nameplate
-        ctx.textAlign = 'center';
+        // Name centered beneath the life dots, damage follows the name
+        const nameY = p.y - field.playerSize - 5;
+        const damageLabel = `${Math.round(p.damage)}%`;
+        const nameGap = 8;
+        const dotGap = 8;
+        ctx.textAlign = 'left';
+        ctx.font = '10px monospace';
+        const nameWidth = ctx.measureText(p.name).width;
+        const dotsX = p.x - field.playerSize;
+        const labelX = dotsX;
+
         ctx.font = '10px monospace';
         ctx.fillStyle = p.color;
         ctx.globalAlpha = 0.85;
-        ctx.fillText(p.name, p.x, p.y - field.playerSize - 5);
+        ctx.fillText(p.name, labelX, nameY);
         ctx.globalAlpha = 1;
 
-        // Accumulated damage
         ctx.font = 'bold 11px monospace';
         ctx.fillStyle = damageColor(p.damage);
-        ctx.fillText(
-          `${Math.round(p.damage)}%`,
-          p.x,
-          p.y + field.playerRadius + 16,
-        );
+        ctx.fillText(damageLabel, labelX + nameWidth + nameGap, nameY);
 
         // Lives indicators
-        const dotGap = 8;
-        const dotY = p.y - field.playerSize - 16;
-        const dotXStart = p.x - ((rules.lives - 1) * dotGap) / 2;
+        const dotY = p.y - field.playerSize - 22;
+        const dotXStart = labelX + 3;
         for (let i = 0; i < rules.lives; i++) {
           ctx.beginPath();
           ctx.arc(dotXStart + i * dotGap, dotY, 3, 0, Math.PI * 2);
@@ -471,7 +481,15 @@ export const RumbleRenderer = {
       rules: RumbleRules,
       hints: string[],
     ): void {
-      let y = 34;
+      const desktop = view.cssWidth >= 800;
+      const left = desktop ? 24 : 18;
+      const nameSize = desktop ? 22 : 16;
+      const detailSize = desktop ? 16 : 13;
+      const hintSize = desktop ? 14 : 12;
+      const rowGap = desktop ? 56 : 44;
+      const detailGap = desktop ? 22 : 17;
+      const hintGap = desktop ? 20 : 16;
+      let y = desktop ? 44 : 34;
       ctx.save();
       ctx.textAlign = 'left';
       players.forEach((p) => {
@@ -482,19 +500,23 @@ export const RumbleRenderer = {
 
         ctx.globalAlpha = 0.85;
         ctx.fillStyle = p.color;
-        ctx.font = 'bold 16px monospace';
-        ctx.fillText(p.name, 18, y);
+        ctx.font = `bold ${nameSize}px monospace`;
+        ctx.fillText(p.name, left, y);
         ctx.globalAlpha = 0.6;
         ctx.fillStyle = damageColor(p.damage);
-        ctx.font = '13px monospace';
-        ctx.fillText(`${stars}  ${Math.round(p.damage)}%`, 18, y + 17);
-        y += 44;
+        ctx.font = `${detailSize}px monospace`;
+        ctx.fillText(`${stars}  ${Math.round(p.damage)}%`, left, y + detailGap);
+        y += rowGap;
       });
-      ctx.globalAlpha = 0.32;
+      ctx.globalAlpha = desktop ? 0.4 : 0.32;
       ctx.fillStyle = '#cbd5e1';
-      ctx.font = '12px monospace';
+      ctx.font = `${hintSize}px monospace`;
       hints.forEach((hint, i) => {
-        ctx.fillText(hint, 18, field.height - 14 - (hints.length - 1 - i) * 16);
+        ctx.fillText(
+          hint,
+          left,
+          view.cssHeight - 14 - (hints.length - 1 - i) * hintGap,
+        );
       });
       ctx.restore();
     }
@@ -711,11 +733,22 @@ export const RumbleRenderer = {
       drawPlayers(state.players, state.rules);
       ctx.restore();
 
+      // HUD uses screen pixels so it stays visible and readable when the
+      // stage is wider than a mobile viewport and centered off-screen.
+      ctx.setTransform(view.pixelRatio, 0, 0, view.pixelRatio, 0, 0);
       drawHUD(
         state.players,
         state.roundWins,
         state.rules,
         ui.touchControls ? TOUCH_HINTS : KEYBOARD_HINTS,
+      );
+      ctx.setTransform(
+        view.scale * view.pixelRatio,
+        0,
+        0,
+        view.scale * view.pixelRatio,
+        view.offsetX * view.pixelRatio,
+        view.offsetY * view.pixelRatio,
       );
       drawOverlays(state, ui);
 
