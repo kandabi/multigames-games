@@ -6,7 +6,7 @@ export const FIELD = Object.freeze({
   height: 540,
   arenaX: 480,
   arenaY: 270,
-  arenaRadius: 245,
+  arenaRadius: 331,
   dangerBand: 24,
   playerRadius: 24,
   playerSize: 30,

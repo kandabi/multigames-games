@@ -25,6 +25,71 @@ type DrawUI = {
   sparks: Spark[];
 };
 
+type Star = {
+  x: number;
+  y: number;
+  radius: number;
+  alpha: number;
+  phase: number;
+  speed: number;
+};
+
+type Mote = {
+  x: number;
+  y: number;
+  radius: number;
+  alpha: number;
+  phase: number;
+  drift: number;
+};
+
+const BACKDROP_TILE = { width: 1600, height: 1000 };
+
+function makeRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+function makeStars(count: number): Star[] {
+  const random = makeRandom(0x5eed1234);
+  const stars: Star[] = [];
+  for (let i = 0; i < count; i++) {
+    stars.push({
+      x: random() * BACKDROP_TILE.width,
+      y: random() * BACKDROP_TILE.height,
+      radius: 0.6 + random() * 1.3,
+      alpha: 0.18 + random() * 0.42,
+      phase: random() * Math.PI * 2,
+      speed: 0.0006 + random() * 0.0018,
+    });
+  }
+  return stars;
+}
+
+function makeMotes(count: number): Mote[] {
+  const random = makeRandom(0xc0ffee);
+  const motes: Mote[] = [];
+  for (let i = 0; i < count; i++) {
+    const angle = random() * Math.PI * 2;
+    const distance = Math.sqrt(random()) * 0.9;
+    motes.push({
+      x: Math.cos(angle) * distance,
+      y: Math.sin(angle) * distance,
+      radius: 0.8 + random() * 1.6,
+      alpha: 0.1 + random() * 0.22,
+      phase: random() * Math.PI * 2,
+      drift: 0.0001 + random() * 0.0003,
+    });
+  }
+  return motes;
+}
+
+const BACKDROP_STARS = makeStars(90);
+const ARENA_MOTES = makeMotes(40);
+
 const KEYBOARD_HINTS = [
   'WASD / Arrows → Move',
   'Space → Boost',
@@ -51,6 +116,126 @@ export const RumbleRenderer = {
       offsetY: 0,
       pixelRatio: 1,
     };
+    // World drawing is zoomed and centered on the followed player.
+    const CAMERA_ZOOM = 1.6;
+    const CAMERA_FOLLOW_MS = 110;
+    const camera: { x: number; y: number } = {
+      x: field.arenaX,
+      y: field.arenaY,
+    };
+    let lastCameraTime = 0;
+    let cameraInitialized = false;
+
+    function updateCamera(state: RumbleState): void {
+      const local = state.players.find(
+        (p) => p.id === state.localPlayerId && p.alive,
+      );
+      const targetX = local ? local.x : field.arenaX;
+      const targetY = local ? local.y : field.arenaY;
+
+      const now = performance.now();
+      const dt = cameraInitialized ? Math.min(now - lastCameraTime, 100) : 0;
+      lastCameraTime = now;
+      const ease = dt === 0 ? 1 : 1 - Math.exp(-dt / CAMERA_FOLLOW_MS);
+      camera.x += (targetX - camera.x) * ease;
+      camera.y += (targetY - camera.y) * ease;
+      cameraInitialized = true;
+    }
+
+    function drawBackground(now: number): void {
+      ctx.setTransform(view.pixelRatio, 0, 0, view.pixelRatio, 0, 0);
+      const width = canvas.width / view.pixelRatio;
+      const height = canvas.height / view.pixelRatio;
+
+      const base = ctx.createLinearGradient(0, 0, width, height);
+      base.addColorStop(0, '#0b0c1e');
+      base.addColorStop(0.55, '#070819');
+      base.addColorStop(1, '#030308');
+      ctx.fillStyle = base;
+      ctx.fillRect(0, 0, width, height);
+
+      const parallaxX = (camera.x - field.arenaX) * view.scale * CAMERA_ZOOM * 0.1;
+      const parallaxY = (camera.y - field.arenaY) * view.scale * CAMERA_ZOOM * 0.1;
+      const nebulaX = width * 0.3 - parallaxX * 0.4 + Math.sin(now * 0.00007) * 60;
+      const nebulaY = height * 0.35 - parallaxY * 0.4;
+      const nebula = ctx.createRadialGradient(
+        nebulaX,
+        nebulaY,
+        0,
+        nebulaX,
+        nebulaY,
+        Math.max(width, height) * 0.6,
+      );
+      nebula.addColorStop(0, 'rgba(79, 70, 229, 0.16)');
+      nebula.addColorStop(1, 'rgba(79, 70, 229, 0)');
+      ctx.fillStyle = nebula;
+      ctx.fillRect(0, 0, width, height);
+
+      const emberX = width * 0.78 + parallaxX * 0.3;
+      const emberY = height * 0.72 + parallaxY * 0.3;
+      const ember = ctx.createRadialGradient(
+        emberX,
+        emberY,
+        0,
+        emberX,
+        emberY,
+        Math.max(width, height) * 0.45,
+      );
+      ember.addColorStop(0, 'rgba(14, 165, 233, 0.1)');
+      ember.addColorStop(1, 'rgba(14, 165, 233, 0)');
+      ctx.fillStyle = ember;
+      ctx.fillRect(0, 0, width, height);
+
+      ctx.fillStyle = '#c7d2fe';
+      for (const star of BACKDROP_STARS) {
+        const twinkle =
+          star.alpha *
+          (0.55 + 0.45 * Math.sin(now * star.speed + star.phase));
+        const startX =
+          (((star.x - parallaxX) % BACKDROP_TILE.width) +
+            BACKDROP_TILE.width) %
+          BACKDROP_TILE.width;
+        const startY =
+          (((star.y - parallaxY) % BACKDROP_TILE.height) +
+            BACKDROP_TILE.height) %
+          BACKDROP_TILE.height;
+        for (
+          let x = startX - BACKDROP_TILE.width;
+          x <= width;
+          x += BACKDROP_TILE.width
+        ) {
+          for (
+            let y = startY - BACKDROP_TILE.height;
+            y <= height;
+            y += BACKDROP_TILE.height
+          ) {
+            ctx.beginPath();
+            ctx.arc(x, y, star.radius, 0, Math.PI * 2);
+            ctx.globalAlpha = twinkle;
+            ctx.fill();
+          }
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function drawArenaMotes(now: number): void {
+      for (const mote of ARENA_MOTES) {
+        const drift = mote.phase + now * mote.drift;
+        const x =
+          field.arenaX +
+          (mote.x + Math.sin(drift) * 0.02) * field.arenaRadius;
+        const y =
+          field.arenaY +
+          (mote.y + Math.cos(drift * 0.8) * 0.02) * field.arenaRadius;
+        const alpha =
+          mote.alpha * (0.7 + 0.3 * Math.sin(now * 0.001 + mote.phase));
+        ctx.beginPath();
+        ctx.arc(x, y, mote.radius, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(165, 180, 252, ${alpha})`;
+        ctx.fill();
+      }
+    }
 
     function resize(): void {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -85,7 +270,7 @@ export const RumbleRenderer = {
       view.offsetY = (cssHeight - field.height * view.scale) / 2;
     }
 
-    function drawArena(): void {
+    function drawArena(now: number): void {
       // Arena background
       ctx.beginPath();
       ctx.arc(field.arenaX, field.arenaY, field.arenaRadius, 0, Math.PI * 2);
@@ -99,8 +284,9 @@ export const RumbleRenderer = {
       ctx.clip();
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.025)';
       ctx.lineWidth = 1;
+      const gridDrift = (now * 0.01) % 36;
       for (
-        let x = field.arenaX - field.arenaRadius;
+        let x = field.arenaX - field.arenaRadius - 36 + gridDrift;
         x <= field.arenaX + field.arenaRadius;
         x += 36
       ) {
@@ -110,7 +296,7 @@ export const RumbleRenderer = {
         ctx.stroke();
       }
       for (
-        let y = field.arenaY - field.arenaRadius;
+        let y = field.arenaY - field.arenaRadius - 36 + gridDrift;
         y <= field.arenaY + field.arenaRadius;
         y += 36
       ) {
@@ -492,9 +678,9 @@ export const RumbleRenderer = {
     }
 
     function draw(state: RumbleState, ui: DrawUI): void {
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = '#060610';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      updateCamera(state);
+      const now = performance.now();
+      drawBackground(now);
 
       ctx.setTransform(
         view.scale * view.pixelRatio,
@@ -505,9 +691,18 @@ export const RumbleRenderer = {
         view.offsetY * view.pixelRatio,
       );
 
-      drawArena();
+      // World space: zoom into the arena around the followed player. HUD and
+      // overlays are drawn afterwards in fixed stage space.
+      ctx.save();
+      ctx.translate(field.arenaX, field.arenaY);
+      ctx.scale(CAMERA_ZOOM, CAMERA_ZOOM);
+      ctx.translate(-camera.x, -camera.y);
+      drawArena(now);
+      drawArenaMotes(now);
       drawSparks(ui.sparks);
       drawPlayers(state.players, state.rules);
+      ctx.restore();
+
       drawHUD(
         state.players,
         state.roundWins,
