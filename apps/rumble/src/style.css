@@ -1,0 +1,81 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #060610;
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace;
+}
+#gameCanvas {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  touch-action: none;
+}
+
+/* Mobile controls: transparent overlay, only the two controls capture pointers. */
+.touch-controls {
+  position: fixed;
+  inset: 0;
+  display: none;
+  pointer-events: none;
+  z-index: 1;
+}
+.touch-controls.active {
+  display: block;
+}
+.joystick {
+  position: absolute;
+  left: max(24px, env(safe-area-inset-left));
+  bottom: max(24px, env(safe-area-inset-bottom));
+  width: 124px;
+  height: 124px;
+  border-radius: 50%;
+  background: rgba(99, 102, 241, 0.1);
+  border: 2px solid rgba(148, 163, 184, 0.45);
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.joystick-thumb {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 52px;
+  height: 52px;
+  margin-left: -26px;
+  margin-top: -26px;
+  border-radius: 50%;
+  background: rgba(99, 102, 241, 0.72);
+  border: 2px solid rgba(226, 232, 240, 0.85);
+  pointer-events: none;
+}
+.boost-button {
+  position: absolute;
+  right: max(24px, env(safe-area-inset-right));
+  bottom: max(24px, env(safe-area-inset-bottom));
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  border: 2px solid rgba(251, 191, 36, 0.8);
+  background: rgba(120, 53, 15, 0.65);
+  color: #fef3c7;
+  font: bold 14px monospace;
+  letter-spacing: 0.5px;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.boost-button.charging {
+  background: rgba(251, 191, 36, 0.72);
+  color: #1c1917;
+}

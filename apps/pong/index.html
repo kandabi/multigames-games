@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pong</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #000000;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
+    }
+    #gameCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+
+  <script src="https://unpkg.com/@multigames/sdk@0.0.2/dist/index.umd.js"></script>
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    // Fixed logical playfield. All simulation runs in this space so gameplay is
+    // identical regardless of the host/peer viewport size or aspect ratio.
+    const FIELD_WIDTH = 960;
+    const FIELD_HEIGHT = 540;
+
+    const paddleWidth = 12;
+    const paddleHeight = 80;
+    const paddleSpeed = 6;
+    const paddleEdgeOffset = 20;
+    const aiSpeed = 4.5;
+    const aiTolerance = 15;
+    const ballRadius = 8;
+    const ballStartSpeedX = 5;
+    const ballStartSpeedY = 2;
+    const bounceFactor = 0.2;
+    const speedIncrement = 0.2;
+    const referenceFrameMs = 1000 / 60;
+    const maxFrameMs = 50;
+    const correctionRate = 0.25;
+    const snapDistance = 60;
+    const packetFrameGap = 2;
+
+    let leftPaddleY = (FIELD_HEIGHT - paddleHeight) / 2;
+    let rightPaddleY = (FIELD_HEIGHT - paddleHeight) / 2;
+    let leftScore = 0;
+    let rightScore = 0;
+
+    const WINNING_SCORE = 7;
+    let isGameOver = false;
+    let isAdActive = false;
+    let winnerName = '';
+
+    let leftPlayerName = 'Player 1';
+    let rightPlayerName = 'AI';
+
+    let ballX = FIELD_WIDTH / 2;
+    let ballY = FIELD_HEIGHT / 2;
+    let ballSpeedX = ballStartSpeedX;
+    let ballSpeedY = 3;
+
+    let isMultiplayer = false;
+    let isHost = true;
+    let sdkInstance = null;
+    let sessionContext = null;
+    let connectionLost = false;
+
+    // Frame-rate normalization and peer-side dead reckoning
+    let frameStep = 1;
+    let lastFrameTime = null;
+    let packetSequence = 0;
+    let lastAppliedSequence = 0;
+    let hasAuthoritativeState = false;
+    let correctionX = 0;
+    let correctionY = 0;
+    let lastAuthoritativeX = null;
+    let lastAuthoritativeY = null;
+
+    // Viewport mapping: logical playfield -> canvas, with letterboxing.
+    let viewScale = 1;
+    let viewOffsetX = 0;
+    let viewOffsetY = 0;
+    let pixelRatio = 1;
+
+    function resizeCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const cssWidth = canvas.clientWidth || window.innerWidth;
+      const cssHeight = canvas.clientHeight || window.innerHeight;
+
+      canvas.width = Math.max(1, Math.round(cssWidth * dpr));
+      canvas.height = Math.max(1, Math.round(cssHeight * dpr));
+
+      pixelRatio = dpr;
+      viewScale = Math.min(cssWidth / FIELD_WIDTH, cssHeight / FIELD_HEIGHT);
+      viewOffsetX = (cssWidth - FIELD_WIDTH * viewScale) / 2;
+      viewOffsetY = (cssHeight - FIELD_HEIGHT * viewScale) / 2;
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    const keys = {
+      ArrowUp: false,
+      ArrowDown: false,
+      KeyW: false,
+      KeyS: false,
+    };
+
+    window.addEventListener('keydown', function(event) {
+      if (event.code === 'Space') {
+        if (isGameOver && !isAdActive && !connectionLost) {
+          restartGame();
+          event.preventDefault();
+          return;
+        }
+      }
+      if (event.code in keys) {
+        keys[event.code] = true;
+        event.preventDefault();
+      }
+    });
+
+    window.addEventListener('keyup', function(event) {
+      if (event.code in keys) {
+        keys[event.code] = false;
+        event.preventDefault();
+      }
+    });
+
+    canvas.addEventListener('click', function() {
+      if (isGameOver && !isAdActive && !connectionLost) {
+        restartGame();
+      }
+    });
+
+    function setControlledPaddleFromClientY(clientY) {
+      const rect = canvas.getBoundingClientRect();
+      const logicalCenterY = (clientY - rect.top - viewOffsetY) / viewScale;
+      const targetY = Math.max(0, Math.min(FIELD_HEIGHT - paddleHeight, logicalCenterY - paddleHeight / 2));
+
+      if (!isMultiplayer || isHost) {
+        leftPaddleY = targetY;
+      } else {
+        rightPaddleY = targetY;
+        sendPaddleMovePacket();
+      }
+    }
+
+    canvas.addEventListener('mousemove', function(event) {
+      setControlledPaddleFromClientY(event.clientY);
+    });
+
+    canvas.addEventListener('touchstart', function(event) {
+      if (event.touches.length > 0) {
+        setControlledPaddleFromClientY(event.touches[0].clientY);
+      }
+      event.preventDefault();
+    }, { passive: false });
+
+    canvas.addEventListener('touchmove', function(event) {
+      if (event.touches.length > 0) {
+        setControlledPaddleFromClientY(event.touches[0].clientY);
+      }
+      event.preventDefault();
+    }, { passive: false });
+
+    function resetBall() {
+      ballX = FIELD_WIDTH / 2;
+      ballY = FIELD_HEIGHT / 2;
+      ballSpeedX = (Math.random() > 0.5 ? 1 : -1) * ballStartSpeedX;
+      ballSpeedY = Math.random() * ballStartSpeedY * 2 - ballStartSpeedY;
+      hasAuthoritativeState = false;
+      correctionX = 0;
+      correctionY = 0;
+      lastAuthoritativeX = null;
+      lastAuthoritativeY = null;
+    }
+
+    function applyBallCorrection() {
+      if (correctionX === 0 && correctionY === 0) {
+        return;
+      }
+      const dx = correctionX * correctionRate;
+      const dy = correctionY * correctionRate;
+      ballX += dx;
+      ballY += dy;
+      correctionX -= dx;
+      correctionY -= dy;
+    }
+
+    function sendPaddleMovePacket() {
+      if (sdkInstance && isMultiplayer && !isHost && !connectionLost) {
+        sdkInstance.sendPacket({
+          type: 'PADDLE_UPDATE',
+          ratioY: rightPaddleY / FIELD_HEIGHT,
+        });
+      }
+    }
+
+    function broadcastHostState() {
+      if (sdkInstance && isMultiplayer && isHost && !connectionLost) {
+        packetSequence += 1;
+        sdkInstance.sendPacket({
+          type: 'SYNC_STATE',
+          seq: packetSequence,
+          vx: ballSpeedX,
+          vy: ballSpeedY,
+          bx: ballX / FIELD_WIDTH,
+          by: ballY / FIELD_HEIGHT,
+          ly: leftPaddleY / FIELD_HEIGHT,
+          ry: rightPaddleY / FIELD_HEIGHT,
+          ls: leftScore,
+          rs: rightScore,
+          over: isGameOver,
+          win: winnerName,
+        });
+      }
+    }
+
+    async function handleGameOver(winner) {
+      if (isGameOver) return;
+      isGameOver = true;
+      winnerName = winner || 'Player';
+
+      if (!connectionLost && isMultiplayer && isHost && sdkInstance) {
+        sdkInstance.sendEvent('GAME_OVER', { winner: winnerName });
+        broadcastHostState();
+      }
+
+      if (!connectionLost && sdkInstance && typeof sdkInstance.showAd === 'function') {
+        isAdActive = true;
+        try {
+          await sdkInstance.showAd('INTERSTITIAL');
+        } catch (e) {
+          console.error('showAd error:', e);
+        } finally {
+          isAdActive = false;
+        }
+      }
+    }
+
+    function restartGame() {
+      if (!isGameOver || isAdActive || connectionLost) return;
+      leftScore = 0;
+      rightScore = 0;
+      isGameOver = false;
+      winnerName = '';
+      resetBall();
+
+      if (!connectionLost && isMultiplayer && isHost && sdkInstance) {
+        sdkInstance.sendEvent('GAME_RESTART', {});
+        broadcastHostState();
+      }
+    }
+
+    let lastBroadcastTime = 0;
+
+    function update() {
+      if (connectionLost || isGameOver) {
+        return;
+      }
+
+      // Local keyboard controls
+      if (!isMultiplayer || isHost) {
+        if (keys.ArrowUp || keys.KeyW) leftPaddleY -= paddleSpeed * frameStep;
+        if (keys.ArrowDown || keys.KeyS) leftPaddleY += paddleSpeed * frameStep;
+        leftPaddleY = Math.max(0, Math.min(FIELD_HEIGHT - paddleHeight, leftPaddleY));
+      } else {
+        if (keys.ArrowUp || keys.KeyW) rightPaddleY -= paddleSpeed * frameStep;
+        if (keys.ArrowDown || keys.KeyS) rightPaddleY += paddleSpeed * frameStep;
+        rightPaddleY = Math.max(0, Math.min(FIELD_HEIGHT - paddleHeight, rightPaddleY));
+        sendPaddleMovePacket();
+      }
+
+      // Single-player AI behavior for right paddle
+      if (!isMultiplayer) {
+        const aiCenter = rightPaddleY + paddleHeight / 2;
+        if (aiCenter < ballY - aiTolerance) {
+          rightPaddleY += aiSpeed * frameStep;
+        } else if (aiCenter > ballY + aiTolerance) {
+          rightPaddleY -= aiSpeed * frameStep;
+        }
+        rightPaddleY = Math.max(0, Math.min(FIELD_HEIGHT - paddleHeight, rightPaddleY));
+      }
+
+      // The host owns authoritative physics. The peer runs the same step as dead
+      // reckoning between packets, then eases toward each authoritative state.
+      if (!isMultiplayer || isHost || hasAuthoritativeState) {
+        if (isMultiplayer && !isHost) {
+          applyBallCorrection();
+        }
+
+        ballX += ballSpeedX * frameStep;
+        ballY += ballSpeedY * frameStep;
+
+        // Wall collisions
+        if (ballY - ballRadius <= 0) {
+          ballY = ballRadius;
+          ballSpeedY = -ballSpeedY;
+        } else if (ballY + ballRadius >= FIELD_HEIGHT) {
+          ballY = FIELD_HEIGHT - ballRadius;
+          ballSpeedY = -ballSpeedY;
+        }
+
+        // Left paddle collision
+        const playerPaddleX = paddleEdgeOffset;
+        if (
+          ballX - ballRadius <= playerPaddleX + paddleWidth &&
+          ballX + ballRadius >= playerPaddleX &&
+          ballY >= leftPaddleY &&
+          ballY <= leftPaddleY + paddleHeight
+        ) {
+          ballSpeedX = Math.abs(ballSpeedX) + speedIncrement;
+          ballSpeedY = (ballY - (leftPaddleY + paddleHeight / 2)) * bounceFactor;
+        }
+
+        // Right paddle collision
+        const rightPaddleX = FIELD_WIDTH - paddleEdgeOffset - paddleWidth;
+        if (
+          ballX + ballRadius >= rightPaddleX &&
+          ballX - ballRadius <= rightPaddleX + paddleWidth &&
+          ballY >= rightPaddleY &&
+          ballY <= rightPaddleY + paddleHeight
+        ) {
+          ballSpeedX = -(Math.abs(ballSpeedX) + speedIncrement);
+          ballSpeedY = (ballY - (rightPaddleY + paddleHeight / 2)) * bounceFactor;
+        }
+
+        if (!isMultiplayer || isHost) {
+          // Scoring
+          if (ballX < 0) {
+            rightScore += 1;
+            if (rightScore >= WINNING_SCORE) {
+              handleGameOver(rightPlayerName);
+            } else {
+              resetBall();
+            }
+          } else if (ballX > FIELD_WIDTH) {
+            leftScore += 1;
+            if (leftScore >= WINNING_SCORE) {
+              handleGameOver(leftPlayerName);
+            } else {
+              resetBall();
+            }
+          }
+
+          // Broadcast host state at ~30 FPS
+          const now = performance.now();
+          if (isMultiplayer && now - lastBroadcastTime > 30) {
+            lastBroadcastTime = now;
+            broadcastHostState();
+          }
+        }
+      }
+    }
+
+    function render() {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.setTransform(
+        viewScale * pixelRatio,
+        0,
+        0,
+        viewScale * pixelRatio,
+        viewOffsetX * pixelRatio,
+        viewOffsetY * pixelRatio
+      );
+
+      // Center divider
+      ctx.strokeStyle = '#374151';
+      ctx.setLineDash([8, 8]);
+      ctx.beginPath();
+      ctx.moveTo(FIELD_WIDTH / 2, 0);
+      ctx.lineTo(FIELD_WIDTH / 2, FIELD_HEIGHT);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Scores
+      ctx.font = '36px monospace';
+      ctx.fillStyle = '#9ca3af';
+      ctx.textAlign = 'center';
+      ctx.fillText(leftScore.toString(), FIELD_WIDTH / 4, 50);
+      ctx.fillText(rightScore.toString(), (3 * FIELD_WIDTH) / 4, 50);
+
+      // Player names
+      ctx.font = '14px monospace';
+      ctx.fillStyle = '#6b7280';
+      ctx.fillText(leftPlayerName, FIELD_WIDTH / 4, 80);
+      ctx.fillText(rightPlayerName, (3 * FIELD_WIDTH) / 4, 80);
+
+      // Left Paddle (Player 1 / Host)
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(paddleEdgeOffset, leftPaddleY, paddleWidth, paddleHeight);
+
+      // Right Paddle (Player 2 / AI / Peer)
+      ctx.fillStyle = '#f87171';
+      ctx.fillRect(FIELD_WIDTH - paddleEdgeOffset - paddleWidth, rightPaddleY, paddleWidth, paddleHeight);
+
+      // Ball
+      ctx.beginPath();
+      ctx.arc(ballX, ballY, ballRadius, 0, Math.PI * 2);
+      ctx.fillStyle = '#f3f4f6';
+      ctx.fill();
+      ctx.closePath();
+
+      // Game Over Overlay
+      if (isGameOver) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+        ctx.fillRect(0, 0, FIELD_WIDTH, FIELD_HEIGHT);
+
+        ctx.font = 'bold 36px monospace';
+        ctx.fillStyle = '#f87171';
+        ctx.textAlign = 'center';
+        ctx.fillText('GAME OVER', FIELD_WIDTH / 2, FIELD_HEIGHT / 2 - 40);
+
+        ctx.font = '22px monospace';
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillText(`${winnerName} Wins!`, FIELD_WIDTH / 2, FIELD_HEIGHT / 2 + 6);
+
+        ctx.font = '15px monospace';
+        ctx.fillStyle = '#9ca3af';
+        if (isAdActive) {
+          ctx.fillText('Ad playing...', FIELD_WIDTH / 2, FIELD_HEIGHT / 2 + 54);
+        } else {
+          ctx.fillText('Click or Press Space to Play Again', FIELD_WIDTH / 2, FIELD_HEIGHT / 2 + 54);
+        }
+      } else if (connectionLost) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.78)';
+        ctx.fillRect(0, 0, FIELD_WIDTH, FIELD_HEIGHT);
+
+        ctx.font = 'bold 30px monospace';
+        ctx.fillStyle = '#f87171';
+        ctx.textAlign = 'center';
+        ctx.fillText('Connection lost', FIELD_WIDTH / 2, FIELD_HEIGHT / 2 - 10);
+
+        ctx.font = '15px monospace';
+        ctx.fillStyle = '#9ca3af';
+        ctx.fillText('Multiplayer paused — waiting to reconnect', FIELD_WIDTH / 2, FIELD_HEIGHT / 2 + 24);
+      }
+    }
+
+    function gameLoop(timestamp) {
+      if (typeof timestamp !== 'number') {
+        timestamp = (lastFrameTime === null ? 0 : lastFrameTime) + referenceFrameMs;
+      }
+      if (lastFrameTime === null) {
+        lastFrameTime = timestamp;
+      }
+      frameStep = Math.min(timestamp - lastFrameTime, maxFrameMs) / referenceFrameMs;
+      lastFrameTime = timestamp;
+
+      update();
+      render();
+      requestAnimationFrame(gameLoop);
+    }
+
+    async function initSDK() {
+      try {
+        if (!window.MultiGamesSDK || typeof window.MultiGamesSDK.createMultiGamesSDK !== 'function') {
+          console.warn('MultiGamesSDK not found, running in standalone offline mode.');
+          requestAnimationFrame(gameLoop);
+          return;
+        }
+
+        sdkInstance = window.MultiGamesSDK.createMultiGamesSDK();
+        sdkInstance.onDisconnected(function() {
+          connectionLost = true;
+        });
+        sdkInstance.onReconnected(function() {
+          connectionLost = false;
+        });
+        sessionContext = await sdkInstance.init({ logLevel: 'LOG' });
+
+        isMultiplayer = sessionContext.mode === 'MULTIPLAYER';
+        isHost = sessionContext.isHost;
+
+        if (isMultiplayer) {
+          const roster = sessionContext.players || [];
+          if (roster.length > 0) leftPlayerName = roster[0].name;
+          if (roster.length > 1) rightPlayerName = roster[1].name;
+
+          // Packet handling
+          sdkInstance.onPacket((packet) => {
+            if (!packet || typeof packet !== 'object') return;
+
+            if (isHost && packet.type === 'PADDLE_UPDATE' && typeof packet.ratioY === 'number') {
+              rightPaddleY = Math.max(0, Math.min(FIELD_HEIGHT - paddleHeight, packet.ratioY * FIELD_HEIGHT));
+            } else if (!isHost && packet.type === 'SYNC_STATE') {
+              if (typeof packet.seq === 'number') {
+                if (packet.seq <= lastAppliedSequence) {
+                  return;
+                }
+                lastAppliedSequence = packet.seq;
+              }
+
+              const targetX = packet.bx * FIELD_WIDTH;
+              const targetY = packet.by * FIELD_HEIGHT;
+              const scoreChanged = packet.ls !== leftScore || packet.rs !== rightScore;
+              const previousX = lastAuthoritativeX;
+              const previousY = lastAuthoritativeY;
+              lastAuthoritativeX = targetX;
+              lastAuthoritativeY = targetY;
+
+              if (typeof packet.vx === 'number' && typeof packet.vy === 'number') {
+                ballSpeedX = packet.vx;
+                ballSpeedY = packet.vy;
+              } else if (previousX !== null && previousY !== null) {
+                ballSpeedX = (targetX - previousX) / packetFrameGap;
+                ballSpeedY = (targetY - previousY) / packetFrameGap;
+              }
+
+              const dx = targetX - ballX;
+              const dy = targetY - ballY;
+              if (!hasAuthoritativeState || scoreChanged || Math.hypot(dx, dy) > snapDistance) {
+                ballX = targetX;
+                ballY = targetY;
+                correctionX = 0;
+                correctionY = 0;
+              } else {
+                correctionX += dx;
+                correctionY += dy;
+              }
+              hasAuthoritativeState = true;
+
+              leftPaddleY = packet.ly * FIELD_HEIGHT;
+              leftScore = packet.ls;
+              rightScore = packet.rs;
+              if (packet.over && !isGameOver) {
+                handleGameOver(packet.win || (leftScore >= WINNING_SCORE ? leftPlayerName : rightPlayerName));
+              }
+            }
+          });
+
+          sdkInstance.onEvent('GAME_OVER', function(data) {
+            if (!isGameOver) {
+              handleGameOver((data && data.winner) || 'Player');
+            }
+          });
+
+          sdkInstance.onEvent('GAME_RESTART', function() {
+            leftScore = 0;
+            rightScore = 0;
+            isGameOver = false;
+            winnerName = '';
+            resetBall();
+          });
+
+          sdkInstance.onPlayerJoined((player) => {
+            rightPlayerName = player.name;
+          });
+
+          sdkInstance.onPlayerLeft(() => {
+            if (isHost) {
+              rightPlayerName = 'Disconnected';
+            } else {
+              leftPlayerName = 'Host Disconnected';
+            }
+          });
+
+        } else {
+          leftPlayerName = sessionContext.localPlayer.name;
+          rightPlayerName = 'CPU AI';
+        }
+      } catch (err) {
+        console.error('Failed to initialize SDK:', err);
+      }
+
+      requestAnimationFrame(gameLoop);
+    }
+
+    initSDK();
+  </script>
+</body>
+</html>

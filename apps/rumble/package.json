@@ -1,0 +1,21 @@
+{
+  "name": "rumble",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "clean": "rimraf dist"
+  },
+  "dependencies": {
+    "@multigames/sdk": "0.0.2"
+  },
+  "devDependencies": {
+    "rimraf": "^6.0.1",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.0"
+  }
+}
