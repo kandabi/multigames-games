@@ -79,3 +79,32 @@ body {
   background: rgba(251, 191, 36, 0.72);
   color: #1c1917;
 }
+
+/* Always-available exit to the MultiGames shell. */
+.lobby-button {
+  position: fixed;
+  top: max(24px, calc(env(safe-area-inset-top) + 24px));
+  left: max(24px, env(safe-area-inset-left));
+  z-index: 2;
+  padding: 8px 18px;
+  border: 1px solid rgba(148, 163, 184, 0.55);
+  border-radius: 8px;
+  background: transparent;
+  color: #e2e8f0;
+  font: 12px monospace;
+  letter-spacing: 1px;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.lobby-button:hover,
+.lobby-button:focus-visible {
+  background: rgba(99, 102, 241, 0.35);
+  border-color: #818cf8;
+  color: #f8fafc;
+}
+.lobby-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

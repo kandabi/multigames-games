@@ -21,6 +21,8 @@ type DrawUI = {
   waitingForHost?: boolean;
   showDebug?: boolean;
   touchControls?: boolean;
+  hudLeft?: number;
+  hudTop?: number;
   telemetry?: Telemetry;
   sparks: Spark[];
 };
@@ -480,16 +482,19 @@ export const RumbleRenderer = {
       roundWins: number[],
       rules: RumbleRules,
       hints: string[],
+      hudLeft?: number,
+      hudTop?: number,
     ): void {
       const desktop = view.cssWidth >= 800;
-      const left = desktop ? 24 : 18;
+      const left = hudLeft ?? (desktop ? 24 : 18);
       const nameSize = desktop ? 22 : 16;
       const detailSize = desktop ? 16 : 13;
       const hintSize = desktop ? 14 : 12;
       const rowGap = desktop ? 56 : 44;
       const detailGap = desktop ? 22 : 17;
       const hintGap = desktop ? 20 : 16;
-      let y = desktop ? 44 : 34;
+      // Start below the top-left Exit button.
+      let y = hudTop ?? (desktop ? 84 : 74);
       ctx.save();
       ctx.textAlign = 'left';
       players.forEach((p) => {
@@ -741,6 +746,8 @@ export const RumbleRenderer = {
         state.roundWins,
         state.rules,
         ui.touchControls ? TOUCH_HINTS : KEYBOARD_HINTS,
+        ui.hudLeft,
+        ui.hudTop,
       );
       ctx.setTransform(
         view.scale * view.pixelRatio,

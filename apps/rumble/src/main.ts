@@ -220,6 +220,7 @@ async function startRumble(): Promise<void> {
   let migrationLatencyMs: number | null = null;
   let awaitingNewHostPacket = false;
   let sessionTerminated = false;
+  let returningToLobby = false;
 
   // Remote inputs buffer (for Host to consume): senderId -> input
   const remoteInputs: Record<number, PlayerInput> = {};
@@ -427,6 +428,7 @@ async function startRumble(): Promise<void> {
   const touchStick = document.getElementById('joystick');
   const touchThumb = document.getElementById('joystickThumb');
   const touchBoostButton = document.getElementById('boostButton');
+  const lobbyButton = document.getElementById('lobbyButton');
   const reportsTouch =
     navigator.maxTouchPoints > 0 ||
     (typeof window.matchMedia === 'function' &&
@@ -446,6 +448,18 @@ async function startRumble(): Promise<void> {
       touchThumb,
       touchBoostButton,
     );
+  }
+
+  if (lobbyButton instanceof HTMLButtonElement) {
+    lobbyButton.addEventListener('click', () => {
+      if (returningToLobby) return;
+      returningToLobby = true;
+      sessionTerminated = true;
+      lobbyButton.disabled = true;
+      lobbyButton.textContent = 'Exiting…';
+      touchInput?.reset();
+      sdk.returnToLobby();
+    });
   }
 
   window.addEventListener('keydown', (e) => {
@@ -525,6 +539,7 @@ async function startRumble(): Promise<void> {
   let lastTime: number | null = null;
 
   function loop(timestamp: number): void {
+    if (returningToLobby) return;
     if (typeof timestamp !== 'number') timestamp = performance.now();
     if (lastTime === null) lastTime = timestamp;
 
@@ -598,6 +613,11 @@ async function startRumble(): Promise<void> {
       ? Math.max(0, (session?.players?.length || 1) - 1)
       : 0;
 
+    const lobbyRect =
+      lobbyButton instanceof HTMLElement
+        ? lobbyButton.getBoundingClientRect()
+        : null;
+
     const telemetry = {
       role: isMultiplayer ? (isHost ? 'HOST' : 'PEER') : 'OFFLINE',
       roomCode: session?.roomCode || 'SOLO',
@@ -617,6 +637,8 @@ async function startRumble(): Promise<void> {
       waitingForHost: isMultiplayer && !isHost && !receivedState,
       showDebug,
       touchControls: touchInput !== null,
+      hudLeft: lobbyRect?.left,
+      hudTop: lobbyRect ? lobbyRect.bottom + 30 : undefined,
       telemetry,
       sparks: game.sparks,
     });

@@ -11,7 +11,7 @@
     "clean": "rimraf dist"
   },
   "dependencies": {
-    "@multigames/sdk": "0.0.2"
+    "@multigames/sdk": "0.0.3"
   },
   "devDependencies": {
     "rimraf": "^6.0.1",

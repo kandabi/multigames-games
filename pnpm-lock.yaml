@@ -11,20 +11,8 @@ importers:
   apps/rumble:
     dependencies:
       '@multigames/sdk':
-        specifier: 0.0.2
-        version: 0.0.2
-    devDependencies:
-      rimraf:
-        specifier: ^6.0.1
-        version: 6.1.4
-      typescript:
-        specifier: ~6.0.3
-        version: 6.0.3
-      vite:
-        specifier: ^8.4.0
-        version: 8.4.0
-
-  apps/sample-game:
+        specifier: 0.0.3
+        version: 0.0.3
     devDependencies:
       rimraf:
         specifier: ^6.0.1
@@ -41,8 +29,8 @@ packages:
   '@isaacs/nonrecursive-glob-match@1.1.0':
     resolution: {integrity: sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw==}
 
-  '@multigames/sdk@0.0.2':
-    resolution: {integrity: sha512-O0u+i45bowIUjNjixUGodY+0W4yNXN0AkE9qh7kMMvoIj9BnSecyDPK4R6AGMx7pFLU1/q2ORN3NUUCMWjw5kw==}
+  '@multigames/sdk@0.0.3':
+    resolution: {integrity: sha512-vd3HzEuppB5PY8bapyLk9T1ZO0cUdE9x1aL5GSUXvOZbQzS9QcLqDy1WeJI8heOqItsrAVnoM8K5LvCg3D34Kw==}
 
   '@oxc-project/types@0.160.0':
     resolution: {integrity: sha512-gw4k9syEmnckbOgw2A2FU1TBDdX9hfwV9jEn/uio65pguPzwWiXQS3OIJDMEhv9m06tj9XiEe6RoD0YA+LgreA==}
@@ -356,7 +344,7 @@ snapshots:
 
   '@isaacs/nonrecursive-glob-match@1.1.0': {}
 
-  '@multigames/sdk@0.0.2': {}
+  '@multigames/sdk@0.0.3': {}
 
   '@oxc-project/types@0.160.0': {}
 
